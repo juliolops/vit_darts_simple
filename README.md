@@ -1,4 +1,4 @@
-# ViT-NAS: Multi-Objective ViT Pruning on CIFAR-10, CIFAR-100 and ImageNet
+# ViT-NAS: Multi-Objective ViT Pruning on CIFAR-10, CIFAR-100, ImageNet and MedMNIST
 
 Searches for **pruned Vision Transformers** on **CIFAR-10**, trading **accuracy** (maximize) against **FLOPs** (minimize), in two phases:
 
@@ -44,7 +44,7 @@ The test set is only reachable through `core.data.build_test_dataset`, which onl
 │   └── nsga.py                # pymoo NSGA-II/III ask-tell loop, Pareto archive + hypervolume
 └── core/
     ├── vit.py                 # Alphas I/O + attention-head and MLP-neuron pruning
-    ├── data.py                # CIFAR-10 train/val split, balanced subset, held-out test set
+    ├── data.py                # CIFAR-10/100, ImageNet, MedMNIST splits, balanced subset, held-out test set
     ├── training.py            # Fine-tune MLPs + classifier, accuracy + FLOPs
     ├── evaluation.py          # Parallel evaluation of a population
     ├── config.py              # Config loading and validation
@@ -161,7 +161,7 @@ The same `build_pruned_vit()` prunes the candidate in the search and in the retr
 | `algorithms/nsga.py` | `run_search`, `build_algorithm`, `hypervolume`, `load_checkpoint` | | ✓ | |
 | `vit_transformer_search.py` | `build_darts_vit`, `DartsAttentionWrapper`, `DartsMlpWrapper`, `train_darts_epoch`, `evaluate` | ✓ | | |
 
-## Datasets: CIFAR-10, CIFAR-100 or ImageNet
+## Datasets: CIFAR-10, CIFAR-100, ImageNet or MedMNIST
 
 The dataset is chosen in the config with `dataset`:
 
@@ -170,8 +170,9 @@ The dataset is chosen in the config with `dataset`:
 | `config.yaml`, `config_mlp.yaml` | `cifar10` (default; downloaded automatically) | new, 10 classes | official test set (10,000) |
 | `config_cifar100.yaml` | `cifar100` (downloaded automatically) | new, 100 classes | official test set (10,000) |
 | `config_imagenet.yaml` | `imagenet` (must be on disk) | the pretrained ImageNet classifier, kept | official validation set (50,000), since ImageNet's test labels are not public |
+| `config_medmnist.yaml` | `medmnist` (downloaded automatically; `pip install medmnist`) | new, 2 to 11 classes | the dataset's official test split |
 
-In both cases the official *train* split is divided into train/val (`train_split`, `split_seed`), and the test set is read only by `retrain.py`, once.
+For CIFAR and ImageNet the official *train* split is divided into train/val (`train_split`, `split_seed`). MedMNIST ships its own train/val/test splits and uses them as published (see below). In every case the test set is read only by `retrain.py`, once.
 
 **ImageNet layout.** ImageNet cannot be downloaded automatically (it requires accepting its license). Put it in class folders:
 
@@ -210,6 +211,24 @@ python run_all_evolution.py --config_file config_cifar100.yaml --experiment_path
 With 100 classes, `limit_data_value` must be larger than on CIFAR-10 for the same images per class (`config_cifar100.yaml` uses 10,000: 90 train + 10 val images per class).
 
 ImageNet is about 28 times larger than CIFAR-10, so a full-data DARTS epoch takes hours; start with `imagenet_classes: 100` (the default in `config_imagenet.yaml`).
+
+**MedMNIST.** [MedMNIST](https://medmnist.com) is a collection of standardized biomedical image datasets; the `medmnist` package downloads them to `<data_path>/medmnist`. Only the 2D single-label datasets are supported (`chestmnist` is multi-label, and the 3D datasets do not fit a 2D ViT). MedMNIST-specific keys:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `medmnist_flag` | `pathmnist` | `pathmnist` (9 classes), `dermamnist` (7), `octmnist` (4), `pneumoniamnist` (2), `retinamnist` (5), `breastmnist` (2), `bloodmnist` (8), `tissuemnist` (8), `organamnist`, `organcmnist`, `organsmnist` (11) |
+| `medmnist_size` | `28` | Size of the downloaded images: `28` (original MedMNIST), `64`, `128` or `224` (MedMNIST+). Every size is resized to 224x224; `224` avoids upsampling but its files are much larger |
+| `medmnist_official_val` | `true` | `true`: the official train/val/test splits as published, comparable with the MedMNIST benchmarks (`train_split` then only shares `limit_data_value` between train and val). `false`: the official val split is ignored and the official train split is divided with `train_split`, as for CIFAR |
+
+Grayscale datasets are repeated over three channels, and every image gets the ImageNet normalization, as on CIFAR. Several MedMNIST datasets are imbalanced: the class-balanced subset of `limit_data_value` keeps every image of a class that has fewer than its share. Use one alphas file per MedMNIST dataset (`vit_alphas_path`), and change `medmnist_flag` and `vit_alphas_path` together:
+
+```bash
+python run_darts_alphas.py --config_file config_medmnist.yaml --epochs 10 --limit_data_value 0
+python run_all_evolution.py --config_file config_medmnist.yaml --experiment_path experiment_vit/pathmnist1 \
+    --population_size 20 --num_generations 20 --threads 3
+python retrain.py --config_file config_medmnist.yaml \
+    --pareto_history experiment_vit/pathmnist1/pareto_history.pkl --id <id> --epochs 10
+```
 
 ## Counting FLOPs
 
