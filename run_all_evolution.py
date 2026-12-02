@@ -46,7 +46,11 @@ def main(args: dict):
         resume=args['resume'],
         run_info={'config_file': args['config_file'],
                   **{k: params[k] for k in ('dataset', 'flops_counter', 'limit_data_value',
-                                            'vit_alphas_path', 'prune_mlp')}},
+                                            'vit_alphas_path', 'prune_mlp')},
+                  # Only for MedMNIST, so older checkpoints still resume.
+                  **({k: params[k] for k in ('medmnist_flag', 'medmnist_size',
+                                             'medmnist_official_val')}
+                     if params['dataset'] == 'medmnist' else {})},
     )
     logger.info("Evolution finished.")
 
