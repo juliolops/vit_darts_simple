@@ -1,7 +1,7 @@
-"""Datasets for the pretrained ViT, at 224x224: CIFAR-10, CIFAR-100, ImageNet or MedMNIST.
+"""Datasets for the pretrained ViT, at 224x224: CIFAR-10, CIFAR-100 or ImageNet.
 
 Pick the dataset with ``dataset`` in the config: ``cifar10`` (the default),
-``cifar100``, ``imagenet`` or ``medmnist``. Data protocol, the same for every phase and dataset:
+``cifar100`` or ``imagenet``. Data protocol, the same for every phase and dataset:
 
 - **train**: a stratified ``train_split`` share of the dataset's *train* split
   (``split_seed``). DARTS trains the MLP + classifier weights on it, the search
@@ -24,18 +24,6 @@ The class folders must sort in the ImageNet-1k class order (WordNet ids such as
 matches output ``i`` of the pretrained ImageNet classifier, which is then kept.
 ``imagenet_classes: N`` (N > 0) restricts every split to N classes spread evenly
 over the 1000, for quicker experiments.
-
-MedMNIST (https://medmnist.com) is downloaded automatically to
-``<data_path>/medmnist`` by the ``medmnist`` package. ``medmnist_flag`` picks one
-of its 2D single-label datasets (``pathmnist``, ``dermamnist``, ``bloodmnist``...;
-the multi-label ``chestmnist`` and the 3D datasets are not supported) and
-``medmnist_size`` its image size (28, 64, 128 or 224). Grayscale images are
-repeated over three channels and every image is resized to 224x224. MedMNIST
-ships official train/val/test splits: with ``medmnist_official_val: true`` (the
-default) they are used as they are, so ``train_split`` only sets how
-``limit_data_value`` is shared between train and val; with ``false`` the
-official val split is ignored and the official train split is divided with
-``train_split``, as for the other datasets. The official test split is the test set.
 """
 import os
 
@@ -47,7 +35,7 @@ from sklearn.model_selection import StratifiedShuffleSplit
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision.transforms import Compose, Normalize, Resize, ToTensor
 
-DATASETS = ('cifar10', 'cifar100', 'imagenet', 'medmnist')
+DATASETS = ('cifar10', 'cifar100', 'imagenet')
 # torchvision class and number of classes of each CIFAR variant (downloaded automatically).
 _CIFAR = {'cifar10': (tvd.CIFAR10, 10), 'cifar100': (tvd.CIFAR100, 100)}
 INPUT_SHAPE = (3, 224, 224)
@@ -167,47 +155,12 @@ def _imagenet_transform(params: dict):
                         Normalize(IMAGENET_MEAN, IMAGENET_STD)])
 
 
-# --------------------------------------------------------------------------- MedMNIST
-
-class _MedMNIST(Dataset):
-    """One official split of a MedMNIST 2D dataset as ``(RGB PIL image, int label)``."""
-
-    def __init__(self, params: dict, split: str):
-        try:
-            import medmnist
-        except ImportError as exc:
-            raise ImportError("dataset: medmnist needs the medmnist package: "
-                              "pip install medmnist") from exc
-        info = medmnist.INFO[params['medmnist_flag']]
-        root = os.path.join(params['data_path'], 'medmnist')
-        os.makedirs(root, exist_ok=True)
-        size = int(params['medmnist_size'])
-        self.raw = getattr(medmnist, info['python_class'])(
-            split=split, download=True, as_rgb=True, root=root,
-            size=None if size == 28 else size)
-        self.targets = np.asarray(self.raw.labels).reshape(-1).astype(int)
-
-    def __len__(self):
-        return len(self.raw)
-
-    def __getitem__(self, i):
-        img, _ = self.raw[i]
-        return img, int(self.targets[i])
-
-
-def _medmnist_num_classes(params: dict) -> int:
-    import medmnist
-    return len(medmnist.INFO[params['medmnist_flag']]['label'])
-
-
 # --------------------------------------------------------------------------- public API
 
 def num_classes(params: dict) -> int:
     """Number of outputs of the classifier for the configured dataset."""
     if dataset_name(params) == 'imagenet':
         return len(_imagenet_selection(params)[1])
-    if dataset_name(params) == 'medmnist':
-        return _medmnist_num_classes(params)
     return _CIFAR[dataset_name(params)][1]
 
 
@@ -237,49 +190,36 @@ def build_datasets(params: dict):
     elif name == 'imagenet':
         raw = _ImageList(_imagenet_samples(params, 'train'))
         tfm = _imagenet_transform(params)
-    elif name == 'medmnist':
-        raw = _MedMNIST(params, 'train')
-        tfm = _cifar_transform()
     else:
         raise ValueError(f"Unknown dataset {name!r}; expected one of {DATASETS}.")
     labels = np.asarray(raw.targets).astype(int)
-    n_classes = num_classes(params)
+    n_classes = int(labels.max()) + 1
 
     train_split, split_seed = params['train_split'], params['split_seed']
     limit_data_value = params['limit_data_value']
-    if name == 'medmnist' and params['medmnist_official_val']:
-        # MedMNIST's own validation split, as published.
-        raw_val = _MedMNIST(params, 'val')
-        train_ds, val_ds = raw, raw_val
-        train_labels, val_labels = labels, np.asarray(raw_val.targets).astype(int)
-    else:
-        sss = StratifiedShuffleSplit(n_splits=1, train_size=train_split, random_state=split_seed)
-        train_idx, val_idx = next(sss.split(np.arange(len(labels)), labels))
-        train_ds, val_ds = Subset(raw, train_idx), Subset(raw, val_idx)
-        train_labels, val_labels = labels[train_idx], labels[val_idx]
+    sss = StratifiedShuffleSplit(n_splits=1, train_size=train_split, random_state=split_seed)
+    train_idx, val_idx = next(sss.split(np.arange(len(labels)), labels))
+    train_ds, val_ds = Subset(raw, train_idx), Subset(raw, val_idx)
 
     if 0 < limit_data_value < len(train_ds) + len(val_ds):
         k_train = min(max(1, int(round(limit_data_value * train_split))), len(train_ds))
         k_val = min(max(1, limit_data_value - k_train), len(val_ds))
         rng = np.random.default_rng(split_seed)
-        train_ds = _balanced_subset(train_ds, train_labels, k_train, rng, n_classes)
-        val_ds = _balanced_subset(val_ds, val_labels, k_val, rng, n_classes)
+        train_ds = _balanced_subset(train_ds, labels[train_idx], k_train, rng, n_classes)
+        val_ds = _balanced_subset(val_ds, labels[val_idx], k_val, rng, n_classes)
 
     return _TransformWrapper(train_ds, tfm), _TransformWrapper(val_ds, tfm)
 
 
 def build_test_dataset(params: dict):
-    """The held-out test set: CIFAR-10's or CIFAR-100's official test set (10,000 images),
-    ImageNet's official validation set (50,000 images, fewer with ``imagenet_classes``)
-    or the MedMNIST dataset's official test split.
+    """The held-out test set: CIFAR-10's or CIFAR-100's official test set (10,000 images) or
+    ImageNet's official validation set (50,000 images, fewer with ``imagenet_classes``).
 
     Reserved for the final evaluation in ``retrain.py``: no other phase may call this.
     """
     if dataset_name(params) == 'imagenet':
         return _TransformWrapper(_ImageList(_imagenet_samples(params, 'val')),
                                  _imagenet_transform(params))
-    if dataset_name(params) == 'medmnist':
-        return _TransformWrapper(_MedMNIST(params, 'test'), _cifar_transform())
     cifar_cls = _CIFAR[dataset_name(params)][0]
     return cifar_cls(params['data_path'], train=False, download=True, transform=_cifar_transform())
 

@@ -232,7 +232,7 @@ def train_darts_epoch(model, train_loader, val_loader, optimizer_w, optimizer_al
         val_correct_top1 += (val_preds == val_y).sum().item()
         
         # Acurácia Top-5 Validação
-        _, val_top5 = val_logits.topk(min(5, val_logits.size(1)), dim=1)
+        _, val_top5 = val_logits.topk(5, dim=1)
         val_correct_top5 += (val_top5 == val_y.view(-1, 1)).sum().item()
 
         # ---------------------------------------------------------
@@ -252,7 +252,7 @@ def train_darts_epoch(model, train_loader, val_loader, optimizer_w, optimizer_al
         trn_correct_top1 += (trn_preds == trn_y).sum().item()
         
         # Acurácia Top-5 Treino
-        _, trn_top5 = trn_logits.topk(min(5, trn_logits.size(1)), dim=1)
+        _, trn_top5 = trn_logits.topk(5, dim=1)
         trn_correct_top5 += (trn_top5 == trn_y.view(-1, 1)).sum().item()
         
         # Exibição a cada 50 steps

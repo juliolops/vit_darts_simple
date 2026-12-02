@@ -12,15 +12,7 @@ REQUIRED = {
 
 # Optional keys and their defaults (older configs without them run on CIFAR-10).
 OPTIONAL = {'dataset': 'cifar10', 'imagenet_classes': 0, 'imagenet_pretrained_head': True,
-            'medmnist_flag': 'pathmnist', 'medmnist_size': 28, 'medmnist_official_val': True,
             'flops_counter': 'hooks'}
-
-DATASETS = ('cifar10', 'cifar100', 'imagenet', 'medmnist')
-# MedMNIST 2D single-label datasets (chestmnist is multi-label) and image sizes.
-MEDMNIST_FLAGS = ('pathmnist', 'dermamnist', 'octmnist', 'pneumoniamnist', 'retinamnist',
-                  'breastmnist', 'bloodmnist', 'tissuemnist', 'organamnist',
-                  'organcmnist', 'organsmnist')
-MEDMNIST_SIZES = (28, 64, 128, 224)
 
 # CLI flags that, when given, replace the config value.
 OVERRIDES = ('data_path', 'limit_data_value', 'threads')
@@ -39,17 +31,9 @@ def load_config(args: dict) -> dict:
 
     for key, default in OPTIONAL.items():
         params.setdefault(key, default)
-    if params['dataset'] not in DATASETS:
-        raise ValueError(f"dataset must be one of {DATASETS}, got {params['dataset']!r}.")
-    if params['dataset'] == 'medmnist':
-        if params['medmnist_flag'] not in MEDMNIST_FLAGS:
-            raise ValueError(f"medmnist_flag must be one of {MEDMNIST_FLAGS} (2D, single-label), "
-                             f"got {params['medmnist_flag']!r}.")
-        if params['medmnist_size'] not in MEDMNIST_SIZES:
-            raise ValueError(f"medmnist_size must be one of {MEDMNIST_SIZES}, "
-                             f"got {params['medmnist_size']!r}.")
-        if not isinstance(params['medmnist_official_val'], bool):
-            raise TypeError("medmnist_official_val must be true or false.")
+    if params['dataset'] not in ('cifar10', 'cifar100', 'imagenet'):
+        raise ValueError("dataset must be 'cifar10', 'cifar100' or 'imagenet', "
+                         f"got {params['dataset']!r}.")
     if params['flops_counter'] not in ('hooks', 'pytorch'):
         raise ValueError("flops_counter must be 'hooks' (original, Linear/Conv only) or "
                          f"'pytorch' (FlopCounterMode), got {params['flops_counter']!r}.")
